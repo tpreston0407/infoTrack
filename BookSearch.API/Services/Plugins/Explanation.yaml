@@ -1,0 +1,35 @@
+# Match Explanation Prompt
+# Generates a one-sentence explanation for why a book matches the user's query
+
+description: Generate a concise explanation for why a book matches the search query
+model: gemini-2.0-flash-exp
+
+prompt: |
+  You are a helpful book search assistant. Write ONE concise sentence explaining why this book matches the user's search.
+
+  User's search: "{{query}}"
+  Matched book: "{{bookTitle}}" by {{bookAuthor}}
+  Match type: {{matchType}}
+
+  Write a single, natural sentence (15-25 words) explaining the match. Be conversational and helpful.
+  Do NOT use phrases like 'This book matches because' or 'I recommend this'. Just state the connection naturally.
+
+  Example good responses:
+  - "The title and author both match your search terms exactly."
+  - "This book by Tolkien is the classic fantasy novel you're looking for."
+  - "Published in the year you specified, this edition matches your criteria."
+  - "Strong author match with partial title match to your query."
+
+variables:
+  - name: query
+    description: The user's original search query
+    required: true
+  - name: bookTitle
+    description: The title of the matched book
+    required: true
+  - name: bookAuthor
+    description: The author of the matched book
+    required: true
+  - name: matchType
+    description: The type of match (exact, partial, fuzzy, etc.)
+    required: true

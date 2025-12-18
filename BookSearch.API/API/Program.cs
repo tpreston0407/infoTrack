@@ -1,8 +1,29 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using BookSearch.Services;
 using BookSearch.Services.Interfaces;
 using Microsoft.OpenApi.Models;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Configure global JSON serialization options
+builder.Services.AddSingleton<JsonSerializerOptions>(sp =>
+{
+    return new JsonSerializerOptions
+    {
+        PropertyNameCaseInsensitive = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        WriteIndented = true
+    };
+});
+
+// Also configure for HTTP endpoints
+builder.Services.ConfigureHttpJsonOptions(options =>
+{
+    options.SerializerOptions.WriteIndented = true;
+    options.SerializerOptions.PropertyNameCaseInsensitive = true;
+    options.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
+});
 
 // Add services to the container
 builder.Services.AddControllers();
@@ -24,41 +45,23 @@ builder.Services.AddControllers();
 var geminiApiKey = builder.Configuration["Gemini:ApiKey"]
     ?? throw new InvalidOperationException("Gemini API key is not configured");
 
-var geminiBaseUrl = builder.Configuration["Gemini:BaseUrl"]
-    ?? throw new InvalidOperationException("Gemini base URL is not configured");
-
 var openlibraryBaseUrl = builder.Configuration["OpenLibrary:BaseUrl"]
     ?? throw new InvalidOperationException("OpenLibrary base URL is not configured");
 
 
 // Configure HttpClient for external services
-builder.Services.AddHttpClient("Gemini", client =>
-{
-    client.BaseAddress = new Uri(geminiBaseUrl);
-    client.Timeout = TimeSpan.FromSeconds(30);
-});
-
 builder.Services.AddHttpClient("OpenLibrary", client =>
 {
-    client.BaseAddress = new Uri(openlibraryBaseUrl);
+    client.BaseAddress = new Uri($"{openlibraryBaseUrl}/");
     client.Timeout = TimeSpan.FromSeconds(20);
     client.DefaultRequestHeaders.Add("User-Agent", "BookSearchAPI/1.0");
 });
 
-builder.Services.AddScoped<IAiService>(serviceProvider =>
-{
-    var httpClientFactory = serviceProvider.GetRequiredService<IHttpClientFactory>();
-    var logger = serviceProvider.GetRequiredService<ILogger<GeminiAiService>>();
-    return new GeminiAiService(httpClientFactory, logger, geminiApiKey);
-});
+// Register as singleton (prompts are cached)
+builder.Services.AddSingleton<PromptLoader>();
 
-builder.Services.AddScoped<IOpenLibraryService>(serviceProvider =>
-{
-    var httpClientFactory = serviceProvider.GetRequiredService<IHttpClientFactory>();
-    var logger = serviceProvider.GetRequiredService<ILogger<OpenLibraryService>>();
-    return new OpenLibraryService(httpClientFactory, logger, openlibraryBaseUrl);
-});
-
+builder.Services.AddScoped<IAiService, GeminiAiService>();
+builder.Services.AddScoped<IOpenLibraryService, OpenLibraryService>();
 builder.Services.AddScoped<IBookMatchingService, BookMatchingService>();
 builder.Services.AddScoped<IBookSearchService, BookSearchService>();
 
