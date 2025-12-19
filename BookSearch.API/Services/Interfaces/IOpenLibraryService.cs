@@ -9,7 +9,7 @@ public interface IOpenLibraryService
 {
     Task<OpenLibrarySearchResult> SearchBooksAsync(
         string query,
-        int limit = 10,
+        int limit,
         CancellationToken cancellationToken = default);
 
     Task<OpenLibraryWork?> GetWorkDetailsAsync(

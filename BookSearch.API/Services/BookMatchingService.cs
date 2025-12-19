@@ -8,27 +8,26 @@ using Microsoft.Extensions.Logging;
 namespace BookSearch.Services;
 
 /// <summary>
-/// Service for matching books based on extracted query information
+/// Service for matching books based on extracted query information (traditional/fallback approach)
+/// NOTE: this class is not currently used
 /// </summary>
 public class BookMatchingService : IBookMatchingService
 {
     private readonly IAiService _aiService;
-    private readonly ILogger<BookMatchingService> _logger;
     private readonly IOpenLibraryService _openLibraryService;
+    private readonly ILogger<BookMatchingService> _logger;
 
     public BookMatchingService(
         IAiService aiService,
-        ILogger<BookMatchingService> logger,
-        IOpenLibraryService openLibraryService)
+        IOpenLibraryService openLibraryService,
+        ILogger<BookMatchingService> logger)
     {
-        _aiService = aiService;
-        _logger = logger;
-        _openLibraryService = openLibraryService;
+        _aiService = aiService ?? throw new ArgumentNullException(nameof(aiService));
+        _openLibraryService = openLibraryService ?? throw new ArgumentNullException(nameof(openLibraryService));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    /// <summary>
-    /// Matches books from Open Library search results against extracted query info
-    /// </summary>
+    /// <inheritdoc/>
     public async Task<List<BookMatch>> MatchAndRankBooksAsync(
         OpenLibrarySearchResult searchResults,
         ExtractedQueryInfo extractedInfo,
@@ -37,33 +36,44 @@ public class BookMatchingService : IBookMatchingService
     {
         try
         {
-            _logger.LogInformation("Matching and ranking {Count} search results", searchResults.Docs.Count);
+            _logger.LogInformation("Matching and ranking {Count} search results (traditional approach)", searchResults.Docs.Count);
 
             var matches = new List<(OpenLibrarySearchDoc doc, double score, string matchType)>();
 
             foreach (var doc in searchResults.Docs)
             {
-                var score = CalculateMatchScore(doc, extractedInfo);
-                var matchType = DetermineMatchType(doc, extractedInfo);
+                var (score, matchType) = CalculateMatchScoreAndType(doc, extractedInfo);
                 matches.Add((doc, score, matchType));
             }
 
             // Sort by score descending
             matches = matches.OrderByDescending(m => m.score).ToList();
 
-            // Convert to BookMatch objects with enriched data
+            // Convert to BookMatch objects and enrich with detailed information
             var bookMatches = new List<BookMatch>();
             int rank = 1;
 
             foreach (var (doc, score, matchType) in matches)
             {
-                // ENRICHMENT STEP: Fetch detailed work and author information
-                var enrichedMatch = await EnrichBookMatchAsync(doc, originalQuery, matchType, cancellationToken);
+                // Generate explanation using AI
+                var explanation = await _aiService.GenerateMatchExplanationAsync(
+                    originalQuery,
+                    doc.Title,
+                    doc.AuthorName.FirstOrDefault() ?? "Unknown Author",
+                    matchType,
+                    cancellationToken);
+
+                // Enrich with detailed work and author information
+                var enrichedMatch = await EnrichBookMatchAsync(
+                    doc,
+                    rank,
+                    explanation,
+                    cancellationToken);
 
                 if (enrichedMatch != null)
                 {
-                    enrichedMatch.Rank = rank++;
                     bookMatches.Add(enrichedMatch);
+                    rank++;
                 }
             }
 
@@ -77,15 +87,16 @@ public class BookMatchingService : IBookMatchingService
     }
 
     /// <summary>
-    /// Calculates match score based on title and author similarity
+    /// Calculates match score and determines match type based on the hierarchy
     /// </summary>
-    public double CalculateMatchScore(OpenLibrarySearchDoc searchDoc, ExtractedQueryInfo extractedInfo)
+    private (double score, string matchType) CalculateMatchScoreAndType(
+        OpenLibrarySearchDoc searchDoc,
+        ExtractedQueryInfo extractedInfo)
     {
-        double score = 0.0;
-
         // Normalize texts for comparison
         var docTitle = NormalizeText(searchDoc.Title);
         var docAuthors = searchDoc.AuthorName.Select(a => NormalizeText(a)).ToList();
+        var docContributors = searchDoc.Contributor?.Select(c => NormalizeText(c)).ToList() ?? new List<string>();
 
         var queryTitle = !string.IsNullOrWhiteSpace(extractedInfo.Title)
             ? NormalizeText(extractedInfo.Title)
@@ -94,78 +105,92 @@ public class BookMatchingService : IBookMatchingService
             ? NormalizeText(extractedInfo.Author)
             : "";
 
-        // Title matching (most important)
-        if (!string.IsNullOrWhiteSpace(queryTitle))
+        // Matching Hierarchy:
+        // 1. Exact/normalized title + primary author (highest)
+        // 2. Exact/normalized title + contributing author
+        // 3. Near match title + author
+        // 4. Author only match
+        // 5. Keyword/fallback
+
+        double score = 0.0;
+        string matchType = "keyword match";
+
+        // Check for exact title match
+        bool exactTitleMatch = !string.IsNullOrWhiteSpace(queryTitle) &&
+                              docTitle.Equals(queryTitle, StringComparison.OrdinalIgnoreCase);
+
+        // Check for near title match (partial or fuzzy)
+        bool nearTitleMatch = !string.IsNullOrWhiteSpace(queryTitle) && (
+            docTitle.Contains(queryTitle, StringComparison.OrdinalIgnoreCase) ||
+            queryTitle.Contains(docTitle, StringComparison.OrdinalIgnoreCase) ||
+            CalculateSimilarity(docTitle, queryTitle) > 0.75
+        );
+
+        // Check for primary author match (authors list)
+        bool primaryAuthorMatch = !string.IsNullOrWhiteSpace(queryAuthor) &&
+            docAuthors.Any(a =>
+                a.Equals(queryAuthor, StringComparison.OrdinalIgnoreCase) ||
+                a.Contains(queryAuthor, StringComparison.OrdinalIgnoreCase) ||
+                queryAuthor.Contains(a, StringComparison.OrdinalIgnoreCase)
+            );
+
+        // Check for contributor match (contributor list)
+        bool contributorMatch = !string.IsNullOrWhiteSpace(queryAuthor) &&
+            docContributors.Any(c =>
+                c.Equals(queryAuthor, StringComparison.OrdinalIgnoreCase) ||
+                c.Contains(queryAuthor, StringComparison.OrdinalIgnoreCase) ||
+                queryAuthor.Contains(c, StringComparison.OrdinalIgnoreCase)
+            );
+
+        // Apply hierarchy
+        if (exactTitleMatch && primaryAuthorMatch)
         {
-            if (docTitle.Equals(queryTitle, StringComparison.OrdinalIgnoreCase))
-            {
-                score += 100.0; // Exact title match
-            }
-            else if (docTitle.Contains(queryTitle, StringComparison.OrdinalIgnoreCase) ||
-                     queryTitle.Contains(docTitle, StringComparison.OrdinalIgnoreCase))
-            {
-                score += 80.0; // Partial title match
-            }
-            else
-            {
-                // Use fuzzy matching (Levenshtein distance)
-                var similarity = CalculateSimilarity(docTitle, queryTitle);
-                if (similarity > 0.7)
-                {
-                    score += 60.0 * similarity; // Fuzzy title match
-                }
-            }
+            score = 1000.0;
+            matchType = "exact title and primary author match";
+        }
+        else if (exactTitleMatch && contributorMatch)
+        {
+            score = 900.0;
+            matchType = "exact title and contributor match";
+        }
+        else if (nearTitleMatch && primaryAuthorMatch)
+        {
+            score = 800.0;
+            matchType = "near match title and author";
+        }
+        else if (nearTitleMatch && contributorMatch)
+        {
+            score = 750.0;
+            matchType = "near match title and contributor";
+        }
+        else if (primaryAuthorMatch)
+        {
+            score = 600.0;
+            matchType = "author only match";
+        }
+        else if (contributorMatch)
+        {
+            score = 550.0;
+            matchType = "contributor only match";
+        }
+        else if (exactTitleMatch)
+        {
+            score = 500.0;
+            matchType = "exact title match";
+        }
+        else if (nearTitleMatch)
+        {
+            score = 400.0;
+            matchType = "near title match";
+        }
+        else
+        {
+            // Fallback to keyword matching
+            score = CalculateKeywordScore(searchDoc, extractedInfo);
+            matchType = "keyword/subject match";
         }
 
-        // Author matching (second most important)
-        if (!string.IsNullOrWhiteSpace(queryAuthor) && docAuthors.Any())
-        {
-            var bestAuthorMatch = 0.0;
-
-            foreach (var docAuthor in docAuthors)
-            {
-                double authorScore = 0.0;
-
-                if (docAuthor.Equals(queryAuthor, StringComparison.OrdinalIgnoreCase))
-                {
-                    authorScore = 50.0; // Exact author match
-                }
-                else if (docAuthor.Contains(queryAuthor, StringComparison.OrdinalIgnoreCase) ||
-                         queryAuthor.Contains(docAuthor, StringComparison.OrdinalIgnoreCase))
-                {
-                    authorScore = 35.0; // Partial author match
-                }
-                else
-                {
-                    var similarity = CalculateSimilarity(docAuthor, queryAuthor);
-                    if (similarity > 0.7)
-                    {
-                        authorScore = 25.0 * similarity; // Fuzzy author match
-                    }
-                }
-
-                bestAuthorMatch = Math.Max(bestAuthorMatch, authorScore);
-            }
-
-            score += bestAuthorMatch;
-        }
-
-        // Keyword matching (bonus points)
-        if (extractedInfo.Keywords.Any())
-        {
-            var normalizedKeywords = extractedInfo.Keywords.Select(k => NormalizeText(k)).ToList();
-            var docText = $"{docTitle} {string.Join(" ", docAuthors)}".ToLowerInvariant();
-
-            foreach (var keyword in normalizedKeywords)
-            {
-                if (docText.Contains(keyword, StringComparison.OrdinalIgnoreCase))
-                {
-                    score += 5.0; // Keyword match bonus
-                }
-            }
-        }
-
-        // Penalize if first publish year doesn't match (if specified)
+        // Add bonus for year match
         if (extractedInfo.Keywords.Any(k => int.TryParse(k, out _)))
         {
             var yearKeywords = extractedInfo.Keywords
@@ -176,14 +201,36 @@ public class BookMatchingService : IBookMatchingService
             if (yearKeywords.Any() && searchDoc.FirstPublishYear.HasValue)
             {
                 var yearMatch = yearKeywords.Any(y => Math.Abs(y - searchDoc.FirstPublishYear.Value) <= 2);
-                if (!yearMatch)
+                if (yearMatch)
                 {
-                    score -= 10.0; // Penalty for year mismatch
+                    score += 50.0; // Bonus for year match
                 }
-                else
-                {
-                    score += 10.0; // Bonus for year match
-                }
+            }
+        }
+
+        return (score, matchType);
+    }
+
+    /// <summary>
+    /// Calculates keyword-based score (fallback)
+    /// </summary>
+    private double CalculateKeywordScore(OpenLibrarySearchDoc searchDoc, ExtractedQueryInfo extractedInfo)
+    {
+        double score = 0.0;
+
+        if (!extractedInfo.Keywords.Any())
+            return score;
+
+        var normalizedKeywords = extractedInfo.Keywords.Select(k => NormalizeText(k)).ToList();
+        var docTitle = NormalizeText(searchDoc.Title);
+        var docAuthors = searchDoc.AuthorName.Select(a => NormalizeText(a));
+        var docText = $"{docTitle} {string.Join(" ", docAuthors)}".ToLowerInvariant();
+
+        foreach (var keyword in normalizedKeywords)
+        {
+            if (docText.Contains(keyword, StringComparison.OrdinalIgnoreCase))
+            {
+                score += 10.0;
             }
         }
 
@@ -191,69 +238,114 @@ public class BookMatchingService : IBookMatchingService
     }
 
     /// <summary>
-    /// Determines the match type for explanation generation
+    /// Enriches a search result with detailed information from work and author endpoints
     /// </summary>
-    public string DetermineMatchType(OpenLibrarySearchDoc searchDoc, ExtractedQueryInfo extractedInfo)
+    private async Task<BookMatch?> EnrichBookMatchAsync(
+        OpenLibrarySearchDoc searchDoc,
+        int rank,
+        string explanation,
+        CancellationToken cancellationToken)
     {
-        var docTitle = NormalizeText(searchDoc.Title);
-        var docAuthors = searchDoc.AuthorName.Select(a => NormalizeText(a)).ToList();
-
-        var queryTitle = !string.IsNullOrWhiteSpace(extractedInfo.Title)
-            ? NormalizeText(extractedInfo.Title)
-            : "";
-        var queryAuthor = !string.IsNullOrWhiteSpace(extractedInfo.Author)
-            ? NormalizeText(extractedInfo.Author)
-            : "";
-
-        // Exact title and author match
-        if (!string.IsNullOrWhiteSpace(queryTitle) &&
-            docTitle.Equals(queryTitle, StringComparison.OrdinalIgnoreCase))
+        try
         {
-            if (!string.IsNullOrWhiteSpace(queryAuthor) &&
-                docAuthors.Any(a => a.Equals(queryAuthor, StringComparison.OrdinalIgnoreCase)))
+            // Start with basic info from search result
+            var match = new BookMatch
             {
-                return "exact title and author match";
-            }
-            return "exact title match";
-        }
+                Rank = rank,
+                Title = searchDoc.Title,
+                Author = searchDoc.AuthorName.FirstOrDefault() ?? "Unknown Author",
+                FirstPublishYear = searchDoc.FirstPublishYear,
+                OpenLibraryWorkId = searchDoc.Key,
+                OpenLibraryUrl = $"https://openlibrary.org{searchDoc.Key}",
+                CoverImageUrl = searchDoc.CoverId.HasValue
+                    ? _openLibraryService.GetCoverImageUrl(searchDoc.CoverId.Value)
+                    : null,
+                Explanation = explanation
+            };
 
-        // Partial matches
-        if (!string.IsNullOrWhiteSpace(queryTitle) &&
-            (docTitle.Contains(queryTitle, StringComparison.OrdinalIgnoreCase) ||
-             queryTitle.Contains(docTitle, StringComparison.OrdinalIgnoreCase)))
-        {
-            if (!string.IsNullOrWhiteSpace(queryAuthor) &&
-                docAuthors.Any(a => a.Contains(queryAuthor, StringComparison.OrdinalIgnoreCase) ||
-                                   queryAuthor.Contains(a, StringComparison.OrdinalIgnoreCase)))
+            // Fetch detailed work information if available
+            if (!string.IsNullOrWhiteSpace(searchDoc.Key))
             {
-                return "partial title and author match";
+                var workDetails = await _openLibraryService.GetWorkDetailsAsync(
+                    searchDoc.Key,
+                    cancellationToken);
+
+                if (workDetails != null)
+                {
+                    // Update with more complete work information
+                    match.Title = workDetails.Title ?? match.Title;
+                    match.FirstPublishYear = workDetails.FirstPublishYear ?? match.FirstPublishYear;
+
+                    // Get primary author information from work details
+                    if (workDetails.Authors?.Any() == true)
+                    {
+                        var primaryAuthorRef = workDetails.Authors
+                            .FirstOrDefault(a => a.Type?.Key == "/type/author_role")
+                            ?? workDetails.Authors.FirstOrDefault();
+
+                        if (primaryAuthorRef?.Author?.Key != null)
+                        {
+                            var authorDetails = await _openLibraryService.GetAuthorDetailsAsync(
+                                primaryAuthorRef.Author.Key,
+                                cancellationToken);
+
+                            if (authorDetails != null)
+                            {
+                                match.Author = authorDetails.Name ?? authorDetails.PersonalName ?? match.Author;
+                                match.OpenLibraryAuthorId = authorDetails.Key;
+                            }
+                            else
+                            {
+                                match.OpenLibraryAuthorId = primaryAuthorRef.Author.Key;
+                            }
+                        }
+                    }
+                    else if (searchDoc.AuthorKey?.Any() == true)
+                    {
+                        var firstAuthorKey = searchDoc.AuthorKey.First();
+                        match.OpenLibraryAuthorId = firstAuthorKey.StartsWith("/authors/")
+                            ? firstAuthorKey
+                            : $"/authors/{firstAuthorKey}";
+
+                        var authorDetails = await _openLibraryService.GetAuthorDetailsAsync(
+                            match.OpenLibraryAuthorId,
+                            cancellationToken);
+
+                        if (authorDetails != null)
+                        {
+                            match.Author = authorDetails.Name ?? authorDetails.PersonalName ?? match.Author;
+                        }
+                    }
+                }
             }
-            return "partial title match";
-        }
 
-        // Author-only match
-        if (!string.IsNullOrWhiteSpace(queryAuthor) &&
-            docAuthors.Any(a => a.Contains(queryAuthor, StringComparison.OrdinalIgnoreCase) ||
-                               queryAuthor.Contains(a, StringComparison.OrdinalIgnoreCase)))
-        {
-            return "author match";
+            return match;
         }
-
-        // Fuzzy match
-        if (!string.IsNullOrWhiteSpace(queryTitle))
+        catch (Exception ex)
         {
-            var similarity = CalculateSimilarity(docTitle, queryTitle);
-            if (similarity > 0.7)
+            _logger.LogWarning(
+                ex,
+                "Failed to enrich book data for {Key}, using basic data",
+                searchDoc.Key);
+
+            return new BookMatch
             {
-                return "fuzzy title match";
-            }
+                Rank = rank,
+                Title = searchDoc.Title,
+                Author = searchDoc.AuthorName.FirstOrDefault() ?? "Unknown Author",
+                FirstPublishYear = searchDoc.FirstPublishYear,
+                OpenLibraryWorkId = searchDoc.Key,
+                OpenLibraryUrl = $"https://openlibrary.org{searchDoc.Key}",
+                CoverImageUrl = searchDoc.CoverId.HasValue
+                    ? _openLibraryService.GetCoverImageUrl(searchDoc.CoverId.Value)
+                    : null,
+                Explanation = explanation
+            };
         }
-
-        return "keyword match";
     }
 
     /// <summary>
-    /// Normalizes text for matching (lowercase, remove punctuation, etc.)
+    /// Utility function for normalizing text
     /// </summary>
     public string NormalizeText(string text)
     {
@@ -299,135 +391,6 @@ public class BookMatchingService : IBookMatchingService
     }
 
     /// <summary>
-    /// Enriches a search result with detailed information from work and author endpoints
-    /// </summary>
-    private async Task<BookMatch?> EnrichBookMatchAsync(
-        OpenLibrarySearchDoc searchDoc,
-        string originalQuery,
-        string matchType,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            // Start with basic info from search result
-            var match = new BookMatch
-            {
-                Title = searchDoc.Title,
-                Author = searchDoc.AuthorName.FirstOrDefault() ?? "Unknown Author",
-                FirstPublishYear = searchDoc.FirstPublishYear,
-                OpenLibraryWorkId = searchDoc.Key,
-                OpenLibraryUrl = $"https://openlibrary.org{searchDoc.Key}",
-                CoverImageUrl = searchDoc.CoverId.HasValue
-                    ? _openLibraryService.GetCoverImageUrl(searchDoc.CoverId.Value)
-                    : null
-            };
-
-            // Fetch detailed work information if available
-            if (!string.IsNullOrWhiteSpace(searchDoc.Key))
-            {
-                var workDetails = await _openLibraryService.GetWorkDetailsAsync(
-                    searchDoc.Key,
-                    cancellationToken);
-
-                if (workDetails != null)
-                {
-                    // Update with more complete work information
-                    match.Title = workDetails.Title ?? match.Title;
-                    match.FirstPublishYear = workDetails.FirstPublishYear ?? match.FirstPublishYear;
-
-                    // Get primary author information from work details
-                    if (workDetails.Authors?.Any() == true)
-                    {
-                        // Prioritize authors with type = "/type/author_role" (primary authors)
-                        var primaryAuthorRef = workDetails.Authors
-                            .FirstOrDefault(a => a.Type?.Key == "/type/author_role")
-                            ?? workDetails.Authors.FirstOrDefault();
-
-                        if (primaryAuthorRef?.Author?.Key != null)
-                        {
-                            var authorDetails = await _openLibraryService.GetAuthorDetailsAsync(
-                                primaryAuthorRef.Author.Key,
-                                cancellationToken);
-
-                            if (authorDetails != null)
-                            {
-                                // Use full author name from author endpoint
-                                match.Author = authorDetails.Name ?? authorDetails.PersonalName ?? match.Author;
-                                match.OpenLibraryAuthorId = authorDetails.Key;
-                            }
-                            else
-                            {
-                                // Fallback to author key from work
-                                match.OpenLibraryAuthorId = primaryAuthorRef.Author.Key;
-                            }
-                        }
-                    }
-                    else if (searchDoc.AuthorKey?.Any() == true)
-                    {
-                        // Fallback: try to get author from search result's author_key
-                        var firstAuthorKey = searchDoc.AuthorKey.First();
-                        match.OpenLibraryAuthorId = firstAuthorKey.StartsWith("/authors/")
-                            ? firstAuthorKey
-                            : $"/authors/{firstAuthorKey}";
-
-                        var authorDetails = await _openLibraryService.GetAuthorDetailsAsync(
-                            match.OpenLibraryAuthorId,
-                            cancellationToken);
-
-                        if (authorDetails != null)
-                        {
-                            match.Author = authorDetails.Name ?? authorDetails.PersonalName ?? match.Author;
-                        }
-                    }
-                }
-            }
-
-            // Generate AI explanation after we have complete information
-            match.Explanation = await _aiService.GenerateMatchExplanationAsync(
-                originalQuery,
-                match.Title,
-                match.Author,
-                matchType,
-                cancellationToken);
-
-            _logger.LogDebug(
-                "Enriched book: {Title} by {Author} ({Year}) - {WorkId}",
-                match.Title,
-                match.Author,
-                match.FirstPublishYear,
-                match.OpenLibraryWorkId);
-
-            return match;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(
-                ex,
-                "Failed to enrich book data for {Key}, using search result data only",
-                searchDoc.Key);
-
-            // Return basic match if enrichment fails
-            return new BookMatch
-            {
-                Title = searchDoc.Title,
-                Author = searchDoc.AuthorName.FirstOrDefault() ?? "Unknown Author",
-                FirstPublishYear = searchDoc.FirstPublishYear,
-                OpenLibraryWorkId = searchDoc.Key,
-                OpenLibraryUrl = $"https://openlibrary.org{searchDoc.Key}",
-                CoverImageUrl = searchDoc.CoverId.HasValue
-                    ? _openLibraryService.GetCoverImageUrl(searchDoc.CoverId.Value)
-                    : null,
-                Explanation = await _aiService.GenerateMatchExplanationAsync(
-                    originalQuery,
-                    searchDoc.Title,
-                    searchDoc.AuthorName.FirstOrDefault() ?? "Unknown Author",
-                    matchType,
-                    cancellationToken)
-            };
-        }
-    }
-
-    /// <summary>
     /// Calculates similarity between two strings using Levenshtein distance
     /// </summary>
     private double CalculateSimilarity(string s1, string s2)
@@ -445,33 +408,31 @@ public class BookMatchingService : IBookMatchingService
     }
 
     /// <summary>
-    /// Calculates Levenshtein distance between two strings
+    /// Calculates the Levenshtein distance between two strings
     /// </summary>
     private int LevenshteinDistance(string s1, string s2)
     {
-        int[,] d = new int[s1.Length + 1, s2.Length + 1];
+        var matrix = new int[s1.Length + 1, s2.Length + 1];
 
         for (int i = 0; i <= s1.Length; i++)
-        {
-            d[i, 0] = i;
-        }
+            matrix[i, 0] = i;
 
         for (int j = 0; j <= s2.Length; j++)
-        {
-            d[0, j] = j;
-        }
+            matrix[0, j] = j;
 
         for (int i = 1; i <= s1.Length; i++)
         {
             for (int j = 1; j <= s2.Length; j++)
             {
-                int cost = (s2[j - 1] == s1[i - 1]) ? 0 : 1;
-                d[i, j] = Math.Min(
-                    Math.Min(d[i - 1, j] + 1, d[i, j - 1] + 1),
-                    d[i - 1, j - 1] + cost);
+                var cost = (s1[i - 1] == s2[j - 1]) ? 0 : 1;
+
+                matrix[i, j] = Math.Min(
+                    Math.Min(matrix[i - 1, j] + 1, matrix[i, j - 1] + 1),
+                    matrix[i - 1, j - 1] + cost
+                );
             }
         }
 
-        return d[s1.Length, s2.Length];
+        return matrix[s1.Length, s2.Length];
     }
 }

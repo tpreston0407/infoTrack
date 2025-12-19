@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Google.GenAI;
 using Google.GenAI.Types;
 using Microsoft.Extensions.Configuration;
+using BookSearch.Domain.Models;
 
 namespace BookSearch.Services;
 
@@ -17,10 +18,12 @@ public class GeminiAiService : IAiService
     private readonly Client _client;
     private readonly string _model;
     private readonly PromptLoader _promptLoader;
+    private readonly JsonSerializerOptions _jsonOptions;
 
     public GeminiAiService(
         ILogger<GeminiAiService> logger,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        JsonSerializerOptions jsonOptions)
     {
         _logger = logger;
 
@@ -30,6 +33,8 @@ public class GeminiAiService : IAiService
         // Initialize Gemini client with API key
         _client = new Client(apiKey: apiKey);
         _promptLoader = new PromptLoader();
+
+        _jsonOptions = jsonOptions;
     }
 
     /// <summary>
@@ -41,8 +46,6 @@ public class GeminiAiService : IAiService
     {
         try
         {
-            _logger.LogInformation("Extracting query information from: {Query}", query);
-
             // Load and render the extraction prompt
             var prompt = _promptLoader.RenderPrompt("extraction", new Dictionary<string, string>
             {
@@ -62,30 +65,77 @@ public class GeminiAiService : IAiService
             _logger.LogDebug("Gemini extraction response: {Response}", responseText);
 
             // Parse the JSON response
-            var extractedInfo = JsonSerializer.Deserialize<ExtractedQueryInfo>(responseText, new JsonSerializerOptions
-            {
-                PropertyNameCaseInsensitive = true
-            }) ?? new ExtractedQueryInfo();
-
-            _logger.LogInformation(
-                "Extracted - Title: {Title}, Author: {Author}, Keywords: {Keywords}",
-                extractedInfo.Title ?? "none",
-                extractedInfo.Author ?? "none",
-                string.Join(", ", extractedInfo.Keywords));
+            var extractedInfo = JsonSerializer.Deserialize<ExtractedQueryInfo>(responseText, _jsonOptions) ?? new ExtractedQueryInfo();
 
             return extractedInfo;
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error extracting query information");
+            throw;
+        }
+    }
 
-            // Return empty extraction rather than failing completely
-            return new ExtractedQueryInfo
+    /// <summary>
+    /// Uses AI to match and rank search results with explanations
+    /// </summary>
+    public async Task<List<RankedBookResult>> MatchAndRankWithAiAsync(
+        string query,
+        OpenLibrarySearchResult searchResults,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            _logger.LogInformation("Using AI to match and rank {Count} search results", searchResults.Docs.Count);
+
+            // Format search results for AI
+            var searchResultsJson = JsonSerializer.Serialize(searchResults.Docs.Select(doc => new
             {
-                Title = null,
-                Author = null,
-                Keywords = new List<string>()
-            };
+                key = doc.Key,
+                title = doc.Title,
+                author_name = doc.AuthorName,
+                contributor = doc.Contributor,
+                first_publish_year = doc.FirstPublishYear,
+                subject = doc.Subjects
+            }), new JsonSerializerOptions { WriteIndented = true });
+
+            // Load and render the AI matching prompt
+            var prompt = _promptLoader.RenderPrompt("matching", new Dictionary<string, string>
+            {
+                { "query", query },
+                { "searchResults", searchResultsJson }
+            });
+
+            var response = await _client.Models.GenerateContentAsync(
+                model: _model,
+                contents: prompt
+            );
+
+            var responseText = response.Candidates?[0]?.Content?.Parts?[0]?.Text?.Trim() ?? "";
+
+            // Clean up response
+            responseText = responseText.Replace("```json", "").Replace("```", "").Trim();
+
+            _logger.LogDebug("Gemini matching response: {Response}", responseText);
+
+            // Parse the ranking array
+            var rankedResults = JsonSerializer.Deserialize<List<RankedBookResult>>(responseText, _jsonOptions);
+
+            if (rankedResults != null && rankedResults.Any())
+            {
+                _logger.LogInformation("AI successfully ranked {Count} results", rankedResults.Count);
+                return rankedResults;
+            }
+            else
+            {
+                _logger.LogWarning("AI ranking returned no results");
+                return new List<RankedBookResult>();
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error in AI matching and ranking");
+            throw;
         }
     }
 

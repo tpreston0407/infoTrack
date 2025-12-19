@@ -34,23 +34,19 @@ public class OpenLibraryService : IOpenLibraryService
     /// </summary>
     public async Task<OpenLibrarySearchResult> SearchBooksAsync(
         string query,
-        int limit = 10,
+        int limit,
         CancellationToken cancellationToken = default)
     {
         try
         {
-            _logger.LogInformation("Searching Open Library for: {Query}", query);
-
             var url = $"{_baseUrl}/search.json?q={Uri.EscapeDataString(query)}&limit={limit}";
             var response = await _httpClient.GetAsync(url, cancellationToken);
 
             if (!response.IsSuccessStatusCode)
             {
-                _logger.LogWarning(
-                    "Open Library search returned {StatusCode} for query: {Query}",
-                    response.StatusCode,
-                    query);
-                return new OpenLibrarySearchResult();
+                // Do not continue if we get an error from Open Library
+                throw new Exception(
+                    $"Open Library search returned {response.StatusCode} for query: {query}");
             }
 
             var json = await response.Content.ReadAsStringAsync(cancellationToken);
@@ -59,8 +55,10 @@ public class OpenLibraryService : IOpenLibraryService
 
             if (result == null)
             {
-                _logger.LogWarning("Failed to deserialize Open Library search results");
-                return new OpenLibrarySearchResult();
+                // Do not continue if we don't get results from Open Library. We don't want to
+                // incur AI token usage if we have an empty set.
+                throw new Exception(
+                    $"Open Library search returned {response.StatusCode} for query: {query}");
             }
 
             _logger.LogInformation(
@@ -73,17 +71,17 @@ public class OpenLibraryService : IOpenLibraryService
         catch (HttpRequestException ex)
         {
             _logger.LogError(ex, "HTTP error searching Open Library for: {Query}", query);
-            return new OpenLibrarySearchResult();
+            throw;
         }
         catch (JsonException ex)
         {
             _logger.LogError(ex, "JSON deserialization error for Open Library search: {Query}", query);
-            return new OpenLibrarySearchResult();
+            throw;
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Unexpected error searching Open Library for: {Query}", query);
-            return new OpenLibrarySearchResult();
+            throw;
         }
     }
 

@@ -1,4 +1,5 @@
 using BookSearch.Domain.DTOs;
+using BookSearch.Domain.Models;
 
 namespace BookSearch.Services.Interfaces;
 
@@ -8,6 +9,11 @@ namespace BookSearch.Services.Interfaces;
 public interface IAiService
 {
     Task<ExtractedQueryInfo> ExtractQueryInformationAsync(string query, CancellationToken cancellationToken = default);
+
+    Task<List<RankedBookResult>> MatchAndRankWithAiAsync(
+        string query,
+        OpenLibrarySearchResult searchResults,
+        CancellationToken cancellationToken = default);
 
     Task<string> GenerateMatchExplanationAsync(
         string query,

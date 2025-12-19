@@ -1,12 +1,12 @@
 import React from 'react';
 
 function BookCard({ book, rank }) {
-  const { 
-    title, 
-    author, 
-    firstPublishYear, 
-    coverImageUrl, 
-    explanation, 
+  const {
+    title,
+    author,
+    firstPublishYear,
+    coverImageUrl,
+    explanation,
     openLibraryUrl,
     openLibraryWorkId,
     openLibraryAuthorId
@@ -19,11 +19,11 @@ function BookCard({ book, rank }) {
           {/* Rank Badge */}
           <div className="col-auto">
             <div className="rank-badge">
-              <span 
-                className="badge rounded-circle d-flex align-items-center justify-content-center" 
-                style={{ 
-                  width: '40px', 
-                  height: '40px', 
+              <span
+                className="badge rounded-circle d-flex align-items-center justify-content-center"
+                style={{
+                  width: '40px',
+                  height: '40px',
                   fontSize: '1.2rem',
                   padding: '0',
                   lineHeight: '1',
@@ -108,6 +108,16 @@ function BookCard({ book, rank }) {
                     </a>
                   )}
                 </div>
+
+                {/* Metadata (Work ID) */}
+                {openLibraryWorkId && (
+                  <div className="mt-2">
+                    <small className="text-muted">
+                      <i className="bi bi-tag me-1"></i>
+                      Work ID: {openLibraryWorkId}
+                    </small>
+                  </div>
+                )}
               </div>
             </div>
           </div>

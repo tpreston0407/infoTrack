@@ -10,6 +10,9 @@ namespace BookSearch.Services;
 /// </summary>
 public class BookSearchService : IBookSearchService
 {
+    private const int MaxOpenLibraryBooksReturned = 50;
+    private const int MaxMatchesReturned = 5;
+
     private readonly IAiService _aiService;
     private readonly IOpenLibraryService _openLibraryService;
     private readonly IBookMatchingService _bookMatchingService;
@@ -34,9 +37,11 @@ public class BookSearchService : IBookSearchService
         BookSearchRequest request,
         CancellationToken cancellationToken = default)
     {
+        OpenLibrarySearchResult searchResults;
+
         try
         {
-            _logger.LogInformation("Starting book search for query: {Query}", request.Query);
+            _logger.LogInformation("Extracting query information from: {Query}", request.Query);
 
             // Step 1: Use AI to extract structured information from the query
             var extractedInfo = await _aiService.ExtractQueryInformationAsync(
@@ -50,7 +55,6 @@ public class BookSearchService : IBookSearchService
                 string.Join(", ", extractedInfo.Keywords));
 
             // Step 2: Build search query and search Open Library
-            OpenLibrarySearchResult searchResults;
 
             // Try structured search first (if we have title or author)
             if (!string.IsNullOrWhiteSpace(extractedInfo.Title) ||
@@ -61,7 +65,7 @@ public class BookSearchService : IBookSearchService
 
                 searchResults = await _openLibraryService.SearchBooksAsync(
                     structuredQuery,
-                    limit: 20,
+                    limit: MaxOpenLibraryBooksReturned,
                     cancellationToken);
 
                 // If structured search returns no results, fall back to plain text search
@@ -71,7 +75,7 @@ public class BookSearchService : IBookSearchService
                     var plainQuery = BuildPlainTextQuery(request.Query, extractedInfo);
                     searchResults = await _openLibraryService.SearchBooksAsync(
                         plainQuery,
-                        limit: 20,
+                        limit: MaxOpenLibraryBooksReturned,
                         cancellationToken);
                 }
             }
@@ -82,7 +86,7 @@ public class BookSearchService : IBookSearchService
                 var plainQuery = BuildPlainTextQuery(request.Query, extractedInfo);
                 searchResults = await _openLibraryService.SearchBooksAsync(
                     plainQuery,
-                    limit: 20,
+                    limit: MaxOpenLibraryBooksReturned,
                     cancellationToken);
             }
 
@@ -99,32 +103,21 @@ public class BookSearchService : IBookSearchService
                 };
             }
 
-            // Step 3: Match and rank the results
-            var matches = await _bookMatchingService.MatchAndRankBooksAsync(
-                searchResults,
-                extractedInfo,
-                request.Query,
-                cancellationToken);
+            // Step 3: Match and rank results
 
-            // Step 4: Optionally use AI to re-rank the top candidates
-            if (matches.Count > 1)
-            {
-                var topCandidates = matches.Take(10).ToList();
-                matches = await _aiService.RerankCandidatesAsync(
+            // todo: use BookMatchingService.MatchAndRankBooksAsync to do in-memory matching
+            //       if we want to conserve AI tokens
+
+            var matches = await MatchAndRankWithAiAsync(
+                    searchResults,
                     request.Query,
-                    topCandidates,
+                    extractedInfo,
                     cancellationToken);
-            }
-
-            // Step 5: Limit to top 5 matches
-            var finalMatches = matches.Take(5).ToList();
-
-            _logger.LogInformation("Returning {Count} matches", finalMatches.Count);
 
             return new BookSearchResponse
             {
                 Success = true,
-                Matches = finalMatches,
+                Matches = matches,
                 QueryInfo = extractedInfo
             };
         }
@@ -137,6 +130,185 @@ public class BookSearchService : IBookSearchService
                 Success = false,
                 ErrorMessage = "An error occurred while searching for books. Please try again.",
                 Matches = new List<BookMatch>()
+            };
+        }
+    }
+
+    /// <summary>
+    /// Uses AI to match and rank search results with explanations
+    /// </summary>
+    private async Task<List<BookMatch>> MatchAndRankWithAiAsync(
+        OpenLibrarySearchResult searchResults,
+        string originalQuery,
+        ExtractedQueryInfo extractedInfo,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            // Get AI-ranked results with explanations
+            var rankedResults = await _aiService.MatchAndRankWithAiAsync(
+                originalQuery,
+                searchResults,
+                cancellationToken);
+
+            var topResults = rankedResults.Take(MaxMatchesReturned).ToList();
+
+            // Enrich each result with detailed work and author information
+            var enrichedMatches = new List<BookMatch>();
+
+            foreach (var rankedResult in topResults)
+            {
+                // Find the corresponding search doc
+                var searchDoc = searchResults.Docs.FirstOrDefault(d => d.Key == rankedResult.Key);
+                if (searchDoc == null)
+                {
+                    _logger.LogWarning("Could not find search doc for key: {Key}", rankedResult.Key);
+                    continue;
+                }
+
+                // Enrich with detailed information
+                var enrichedMatch = await EnrichBookMatchAsync(
+                    searchDoc,
+                    rankedResult.Rank,
+                    rankedResult.Explanation,
+                    cancellationToken);
+
+                if (enrichedMatch != null)
+                {
+                    enrichedMatches.Add(enrichedMatch);
+                }
+            }
+
+            return enrichedMatches;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error in AI matching, falling back to traditional matching");
+
+            // Fallback to traditional matching if AI fails
+            return await _bookMatchingService.MatchAndRankBooksAsync(
+                searchResults,
+                extractedInfo,
+                originalQuery,
+                cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Enriches a search result with detailed information from work and author endpoints
+    /// </summary>
+    private async Task<BookMatch?> EnrichBookMatchAsync(
+        OpenLibrarySearchDoc searchDoc,
+        int rank,
+        string explanation,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            // Start with basic info from search result
+            var match = new BookMatch
+            {
+                Rank = rank,
+                Title = searchDoc.Title,
+                Author = searchDoc.AuthorName.FirstOrDefault() ?? "Unknown Author",
+                FirstPublishYear = searchDoc.FirstPublishYear,
+                OpenLibraryWorkId = searchDoc.Key,
+                OpenLibraryUrl = $"https://openlibrary.org{searchDoc.Key}",
+                CoverImageUrl = searchDoc.CoverId.HasValue
+                    ? _openLibraryService.GetCoverImageUrl(searchDoc.CoverId.Value)
+                    : null,
+                Explanation = explanation
+            };
+
+            // Fetch detailed work information if available
+            if (!string.IsNullOrWhiteSpace(searchDoc.Key))
+            {
+                var workDetails = await _openLibraryService.GetWorkDetailsAsync(
+                    searchDoc.Key,
+                    cancellationToken);
+
+                if (workDetails != null)
+                {
+                    // Update with more complete work information
+                    match.Title = workDetails.Title ?? match.Title;
+                    match.FirstPublishYear = workDetails.FirstPublishYear ?? match.FirstPublishYear;
+
+                    // Get primary author information from work details
+                    if (workDetails.Authors?.Any() == true)
+                    {
+                        // Prioritize authors with type = "/type/author_role" (primary authors)
+                        var primaryAuthorRef = workDetails.Authors
+                            .FirstOrDefault(a => a.Type?.Key == "/type/author_role")
+                            ?? workDetails.Authors.FirstOrDefault();
+
+                        if (primaryAuthorRef?.Author?.Key != null)
+                        {
+                            var authorDetails = await _openLibraryService.GetAuthorDetailsAsync(
+                                primaryAuthorRef.Author.Key,
+                                cancellationToken);
+
+                            if (authorDetails != null)
+                            {
+                                // Use full author name from author endpoint
+                                match.Author = authorDetails.Name ?? authorDetails.PersonalName ?? match.Author;
+                                match.OpenLibraryAuthorId = authorDetails.Key;
+                            }
+                            else
+                            {
+                                // Fallback to author key from work
+                                match.OpenLibraryAuthorId = primaryAuthorRef.Author.Key;
+                            }
+                        }
+                    }
+                    else if (searchDoc.AuthorKey?.Any() == true)
+                    {
+                        // Fallback: try to get author from search result's author_key
+                        var firstAuthorKey = searchDoc.AuthorKey.First();
+                        match.OpenLibraryAuthorId = firstAuthorKey.StartsWith("/authors/")
+                            ? firstAuthorKey
+                            : $"/authors/{firstAuthorKey}";
+
+                        var authorDetails = await _openLibraryService.GetAuthorDetailsAsync(
+                            match.OpenLibraryAuthorId,
+                            cancellationToken);
+
+                        if (authorDetails != null)
+                        {
+                            match.Author = authorDetails.Name ?? authorDetails.PersonalName ?? match.Author;
+                        }
+                    }
+                }
+            }
+
+            _logger.LogDebug(
+                "Enriched book: {Title} by {Author} ({Year}) - Rank {Rank}",
+                match.Title,
+                match.Author,
+                match.FirstPublishYear,
+                match.Rank);
+
+            return match;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Failed to enrich book data for {Key}, using basic data",
+                searchDoc.Key);
+
+            // Return basic match if enrichment fails
+            return new BookMatch
+            {
+                Rank = rank,
+                Title = searchDoc.Title,
+                Author = searchDoc.AuthorName.FirstOrDefault() ?? "Unknown Author",
+                FirstPublishYear = searchDoc.FirstPublishYear,
+                OpenLibraryWorkId = searchDoc.Key,
+                OpenLibraryUrl = $"https://openlibrary.org{searchDoc.Key}",
+                CoverImageUrl = searchDoc.CoverId.HasValue
+                    ? _openLibraryService.GetCoverImageUrl(searchDoc.CoverId.Value)
+                    : null,
+                Explanation = explanation
             };
         }
     }

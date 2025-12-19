@@ -14,9 +14,5 @@ public interface IBookMatchingService
         string originalQuery,
         CancellationToken cancellationToken = default);
 
-    double CalculateMatchScore(OpenLibrarySearchDoc searchDoc, ExtractedQueryInfo extractedInfo);
-
-    string DetermineMatchType(OpenLibrarySearchDoc searchDoc, ExtractedQueryInfo extractedInfo);
-
     string NormalizeText(string text);
 }

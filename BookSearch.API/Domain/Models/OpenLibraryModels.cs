@@ -181,4 +181,7 @@ public class OpenLibrarySearchDoc
 
     [JsonPropertyName("publisher")]
     public List<string>? Publisher { get; set; }
+
+    [JsonPropertyName("subject")]
+    public List<string>? Subjects { get; set; }
 }
