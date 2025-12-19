@@ -21,9 +21,4 @@ public interface IAiService
         string bookAuthor,
         string matchType,
         CancellationToken cancellationToken = default);
-
-    Task<List<BookMatch>> RerankCandidatesAsync(
-        string query,
-        List<BookMatch> candidates,
-        CancellationToken cancellationToken = default);
 }

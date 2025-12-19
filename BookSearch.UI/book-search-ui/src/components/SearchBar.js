@@ -34,6 +34,7 @@ const SearchBar = forwardRef(({ onSearch, loading }, ref) => {
               className="form-control"
               placeholder="Search for a book... (e.g., 'tolkien hobbit illustrated 1937')"
               value={inputValue}
+              maxLength={200}
               onChange={(e) => setInputValue(e.target.value)}
               disabled={loading}
               autoFocus
