@@ -1,0 +1,196 @@
+/* Import Bootstrap Icons */
+@import url('https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css');
+
+/* Override Bootstrap's Primary Color with InfoTrack Theme */
+:root {
+  /* Bootstrap color overrides - this makes all Bootstrap utilities use our colors */
+  --bs-primary: #003087;
+  --bs-primary-rgb: 0, 48, 135;
+  --bs-primary-text-emphasis: #00204d;
+  --bs-primary-bg-subtle: #ccd9e6;
+  --bs-primary-border-subtle: #99b3cc;
+  
+  /* Custom color variables */
+  --primary-blue: #003087;
+  --primary-blue-hover: #002366;
+  --secondary-blue: #004C97;
+  --accent-blue: #0066CC;
+  --background-main: rgb(244, 247, 249);
+  --background-card: #ffffff;
+  --text-dark: #1a1a1a;
+  --text-muted: #6c757d;
+  --border-color: #dee2e6;
+}
+
+/* Global Styles */
+html, body {
+  background-color: var(--background-main) !important;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
+    'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+#root {
+  background-color: var(--background-main) !important;
+}
+
+.App {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--background-main) !important;
+}
+
+/* Header Styles */
+header h1 {
+  color: var(--primary-blue);
+}
+
+/* Search Bar Styles */
+.input-group-lg .form-control {
+  font-size: 1.1rem;
+  padding: 0.75rem 1rem;
+}
+
+.input-group-text {
+  border-right: none;
+  background-color: white;
+}
+
+.form-control {
+  border-left: none;
+  box-shadow: none !important;
+}
+
+.form-control:focus {
+  border-color: #ced4da;
+}
+
+/* Book Card Styles */
+.book-card {
+  transition: all 0.3s ease;
+  border: 1px solid var(--border-color);
+  background-color: var(--background-card);
+}
+
+.book-card:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 0.5rem 1rem rgba(0, 48, 135, 0.15) !important;
+}
+
+.book-cover {
+  border-radius: 4px;
+  border: 1px solid var(--border-color);
+}
+
+.rank-badge {
+  display: flex;
+  align-items: flex-start;
+  padding-top: 0.5rem;
+}
+
+/* Alert Styles */
+.alert-light {
+  background-color: #f8f9fa;
+}
+
+/* Button Styles - Override Bootstrap defaults */
+.btn-primary {
+  background-color: var(--primary-blue) !important;
+  border-color: var(--primary-blue) !important;
+}
+
+.btn-primary:hover,
+.btn-primary:focus,
+.btn-primary:active {
+  background-color: var(--primary-blue-hover) !important;
+  border-color: var(--primary-blue-hover) !important;
+}
+
+.btn-outline-primary {
+  color: var(--primary-blue) !important;
+  border-color: var(--primary-blue) !important;
+}
+
+.btn-outline-primary:hover,
+.btn-outline-primary:focus,
+.btn-outline-primary:active {
+  background-color: var(--primary-blue) !important;
+  border-color: var(--primary-blue) !important;
+  color: white !important;
+}
+
+/* Badge Styles - Override Bootstrap defaults */
+.badge.bg-primary {
+  background-color: var(--primary-blue) !important;
+}
+
+/* Light gray badge for rankings */
+.rank-badge .badge {
+  background-color: #e9ecef;
+  color: #495057;
+  font-weight: 600;
+  border: 1px solid #dee2e6;
+}
+
+/* Text Color Override */
+.text-primary {
+  color: var(--primary-blue) !important;
+}
+
+/* Loading Spinner */
+.spinner-border {
+  border-width: 0.25em;
+}
+
+/* Footer */
+footer {
+  margin-top: auto;
+  background-color: white;
+}
+
+/* Responsive Styles */
+@media (max-width: 768px) {
+  .display-4 {
+    font-size: 2rem;
+  }
+
+  .book-cover {
+    width: 80px !important;
+    height: 120px !important;
+  }
+
+  .card-body {
+    padding: 1rem;
+  }
+
+  .rank-badge .badge {
+    width: 32px !important;
+    height: 32px !important;
+    font-size: 1rem !important;
+  }
+}
+
+/* Animation for results appearing */
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.book-card {
+  animation: fadeIn 0.5s ease-out;
+}
+
+.book-card:nth-child(1) { animation-delay: 0.1s; }
+.book-card:nth-child(2) { animation-delay: 0.2s; }
+.book-card:nth-child(3) { animation-delay: 0.3s; }
+.book-card:nth-child(4) { animation-delay: 0.4s; }
+.book-card:nth-child(5) { animation-delay: 0.5s; }

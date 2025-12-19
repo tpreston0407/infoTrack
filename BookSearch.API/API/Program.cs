@@ -29,22 +29,19 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 builder.Services.AddControllers();
 
 // Todo: configure CORS
-// builder.Services.AddCors(options =>
-// {
-//     options.AddPolicy("AllowReactApp", policy =>
-//     {
-//         policy.WithOrigins(
-//                 builder.Configuration["CorsOrigins"] ?? "http://localhost:3000")
-//               .AllowAnyHeader()
-//               .AllowAnyMethod()
-//               .AllowCredentials();
-//     });
-// });
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("AllowReactApp", policy =>
+    {
+        policy.WithOrigins(
+                builder.Configuration["CorsOrigins"] ?? "http://localhost:3000")
+              .AllowAnyHeader()
+              .AllowAnyMethod()
+              .AllowCredentials();
+    });
+});
 
 // Get config keys for services
-var geminiApiKey = builder.Configuration["Gemini:ApiKey"]
-    ?? throw new InvalidOperationException("Gemini API key is not configured");
-
 var openlibraryBaseUrl = builder.Configuration["OpenLibrary:BaseUrl"]
     ?? throw new InvalidOperationException("OpenLibrary base URL is not configured");
 
@@ -101,7 +98,7 @@ if (app.Environment.IsDevelopment())
 
 app.UseHttpsRedirection();
 
-// app.UseCors("AllowReactApp");
+app.UseCors("AllowReactApp");
 
 app.MapControllers();
 

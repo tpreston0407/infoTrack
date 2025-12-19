@@ -18,8 +18,8 @@ public class BooksController : ControllerBase
         IBookSearchService bookSearchService,
         ILogger<BooksController> logger)
     {
-        _bookSearchService = bookSearchService ?? throw new ArgumentNullException(nameof(bookSearchService));
-        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _bookSearchService = bookSearchService;
+        _logger = logger;
     }
 
     /// <summary>

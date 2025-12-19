@@ -24,7 +24,7 @@ public class GeminiAiService : IAiService
     {
         _logger = logger;
 
-        var apiKey = configuration["Gemini:ApiKey"];
+        var apiKey = configuration["Gemini:ApiKey"] ?? throw new ArgumentNullException("Gemini api key must be specified");
         _model = configuration["Gemini:Model"] ?? throw new ArgumentNullException("Gemini model must be specified");
 
         // Initialize Gemini client with API key
