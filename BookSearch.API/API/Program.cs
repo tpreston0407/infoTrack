@@ -85,30 +85,13 @@ builder.Logging.AddDebug();
 
 var app = builder.Build();
 
-// Configure the HTTP request pipeline
-if (app.Environment.IsDevelopment())
-{
-    app.UseSwagger();
-    app.UseSwaggerUI(options =>
-    {
-        options.SwaggerEndpoint("/swagger/v1/swagger.json", "Book Search API v1");
-        options.RoutePrefix = string.Empty; // Serve Swagger UI at the app's root
-    });
-}
+app.UseSwagger();
+app.UseSwaggerUI();
 
 app.UseHttpsRedirection();
-
-app.UseCors("AllowReactApp");
-
+app.UseRouting();
+app.UseCors("AllowFrontend");
+app.UseAuthorization();
 app.MapControllers();
-
-// Global exception handler
-app.UseExceptionHandler("/error");
-app.Map("/error", (HttpContext context) =>
-{
-    return Results.Problem(
-        title: "An error occurred",
-        statusCode: StatusCodes.Status500InternalServerError);
-});
 
 app.Run();

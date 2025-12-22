@@ -1,0 +1,4 @@
+{
+    "appService.defaultWebAppToDeploy": "/subscriptions/a4b94617-238d-45a4-bd4c-34d35365224b/resourceGroups/BookSearchRG/providers/Microsoft.Web/sites/book-search-api-demo",
+    "appService.deploySubpath": "API"
+}
