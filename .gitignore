@@ -22,6 +22,8 @@ bld/
 [Oo]bj/
 [Ll]og/
 [Ll]ogs/
+[Pp]ublish/
+[Dd]eploy.zip
 
 # .NET Core
 project.lock.json

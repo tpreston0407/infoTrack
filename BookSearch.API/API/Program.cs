@@ -28,10 +28,10 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 // Add services to the container
 builder.Services.AddControllers();
 
-// Todo: configure CORS
+// Configure CORS
 builder.Services.AddCors(options =>
 {
-    options.AddPolicy("AllowReactApp", policy =>
+    options.AddPolicy("AllowFrontend", policy =>
     {
         policy.WithOrigins(
                 builder.Configuration["CorsOrigins"] ?? "http://localhost:3000")
